@@ -17,23 +17,37 @@ logger = logging.getLogger(__name__)
 _JPEG_EXTENSIONS = {".jpg", ".jpeg"}
 
 
-def scan_folder(folder: str) -> list[str]:
-    """Scan a folder under photo_root for JPEG files. Returns relative paths."""
+def _is_skipped_dir(name: str) -> bool:
+    """Hidden folders and NAS housekeeping folders (e.g. Synology @eaDir thumbnails)."""
+    return name.startswith((".", "@")) or name == "#recycle"
+
+
+def scan_folder(folder: str, *, recursive: bool = True) -> list[str]:
+    """Scan a folder under photo_root for JPEG files. Returns paths relative to it."""
     base = Path(config.photo_root) / folder
     if not base.is_dir():
         return []
     results: list[str] = []
     try:
-        with os.scandir(base) as entries:
-            for entry in entries:
-                if entry.is_file() and Path(entry.name).suffix.lower() in _JPEG_EXTENSIONS:
-                    results.append(entry.name)
+        if recursive:
+            for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
+                dirnames[:] = [d for d in dirnames if not _is_skipped_dir(d)]
+                rel_dir = Path(dirpath).relative_to(base)
+                for name in filenames:
+                    if name.startswith("."):
+                        continue
+                    if Path(name).suffix.lower() in _JPEG_EXTENSIONS:
+                        results.append((rel_dir / name).as_posix())
+        else:
+            with os.scandir(base) as entries:
+                for entry in entries:
+                    if entry.is_file() and Path(entry.name).suffix.lower() in _JPEG_EXTENSIONS:
+                        results.append(entry.name)
     except OSError:
         logger.warning("Failed to scan folder: %s", base)
         return []
     results.sort()
     return results
-
 
 def generate_sequence(photos: list[str]) -> list[str]:
     """Fisher-Yates shuffle of photo list."""
